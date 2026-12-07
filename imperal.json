@@ -1,7 +1,8 @@
 {
-  "sdk_version": "6.5.3",
+  "manifest_schema_version": 3,
+  "sdk_version": "6.18.1",
   "app_id": "telegram-publisher-extension",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "name": "Telegram Publisher",
   "description": "Publish posts to your Telegram channels and read new posts for context — connect via one shared bot.",
   "icon": "icon.svg",
@@ -1807,6 +1808,5 @@
       "max_width": 400
     }
   ],
-  "category": "communication",
-  "manifest_schema_version": 3
+  "category": "communication"
 }

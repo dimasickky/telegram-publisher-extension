@@ -2,6 +2,14 @@
 
 All notable changes to Telegram Publisher are documented here.
 
+## v0.8.3 — 2026-12-07 — Version Sync, Sidebar Stats & SDK 6.18.1 Compliance
+
+### Changed
+
+- **Version sync (`app.py` / `imperal.json`)** — resolved version drift between `app.py` (`0.8.1`) and `imperal.json` (`0.8.2`), releasing unified `0.8.3` including the sidebar Stats summary dashboard.
+- **SDK 6.18.1 compliance** — rebuilt `imperal.json` against `imperal-sdk` 6.18.1 (0 errors, 0 warnings, 0 DUI prop issues) and relaxed `requirements.txt` pin (`imperal-sdk>=6.13.0`).
+- **Verification** — re-verified full 55-test suite against `imperal-sdk` 6.18.1.
+
 ## v0.8.2 — 2026-11-10 — SDK 6.5.3 & Manifest category
 
 ### Changed
