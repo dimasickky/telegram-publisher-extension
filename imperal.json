@@ -2,7 +2,7 @@
   "manifest_schema_version": 3,
   "sdk_version": "6.18.1",
   "app_id": "telegram-publisher-extension",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "name": "Telegram Publisher",
   "description": "Publish posts to your Telegram channels and read new posts for context — connect via one shared bot.",
   "icon": "icon.svg",

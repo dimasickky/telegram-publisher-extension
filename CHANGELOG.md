@@ -2,6 +2,16 @@
 
 All notable changes to Telegram Publisher are documented here.
 
+## v0.9.0 — 2026-12-07 — SDK 6.18.1 `needs_human` Auth Contract & Sidebar Redesign
+
+### Added
+- **SDK 6.18.1 `needs_human` Contract** (`handlers_connect.py`, `handlers_publish.py`, `handlers_media.py`) — structured `needs_human` (`kind="means"`) guidance on `TG_NOT_LINKED`, `TG_BOT_NOT_ADMIN`, `TG_NOT_CHANNEL_ADMIN`, and `TG_BOT_CANNOT_POST` errors.
+- **Test Coverage** (`tests/test_panels_and_needs_human.py`) — unit tests covering structured `needs_human` metadata and disconnected/connected sidebar rendering.
+
+### Changed
+- **Sidebar Redesign (`panels.py`)** — upgraded sidebar using 100% deployer-safe DUI components: 3-step onboarding card when disconnected, sticky account header with `ui.Avatar`, `Connected` badge & refresh button, channel readiness `ui.Stats`, read-only permission `ui.Alert`, searchable channel cards with `@username` quick links, and structured Next Post Media staging card.
+- **Dependencies & Manifest** — bumped version to `0.9.0`, pinned `imperal-sdk>=6.18.1`, and rebuilt `imperal.json`.
+
 ## v0.8.3 — 2026-12-07 — Version Sync, Sidebar Stats & SDK 6.18.1 Compliance
 
 ### Changed

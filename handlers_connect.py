@@ -266,6 +266,10 @@ async def link_channel(ctx, params: LinkChannelParams) -> ActionResult:
         return ActionResult.error(
             "Connect your Telegram account first (connect_telegram), then link the channel.",
             code=TG_NOT_LINKED,
+            needs_human={
+                "kind": "means",
+                "what": "Connect your Telegram account via the Telegram sidebar or connect_telegram.",
+            },
         )
 
     raw = (params.channel or "").strip()
@@ -307,6 +311,10 @@ async def link_channel(ctx, params: LinkChannelParams) -> ActionResult:
             f"Couldn't read the admin list of \"{chat_title}\" — the bot is probably not an "
             "administrator there yet. Add it as admin with 'Post messages' permission, then retry.",
             code=TG_BOT_NOT_ADMIN,
+            needs_human={
+                "kind": "means",
+                "what": f"Add the Telegram bot as an administrator (with 'Post messages') in \"{chat_title}\".",
+            },
         )
 
     # AUTHORISATION — the caller must be an admin of this chat themselves.
@@ -331,6 +339,10 @@ async def link_channel(ctx, params: LinkChannelParams) -> ActionResult:
             "linked to your Imperal account. Ask an admin of that channel to link it from their "
             "own Imperal account, or have yourself made an admin there first.",
             code=TG_NOT_CHANNEL_ADMIN,
+            needs_human={
+                "kind": "means",
+                "what": f"Make your Telegram account an administrator of \"{chat_title}\" or ask a channel admin to link it.",
+            },
         )
 
     bot_member = next((a for a in admins if (a.get("user") or {}).get("id") == bot.get("id")), None)
@@ -339,6 +351,10 @@ async def link_channel(ctx, params: LinkChannelParams) -> ActionResult:
             f"The bot isn't an administrator of \"{chat_title}\" — add it as admin (with "
             "'Post messages' permission for a channel), then link it again.",
             code=TG_BOT_NOT_ADMIN,
+            needs_human={
+                "kind": "means",
+                "what": f"Add the Telegram bot as an administrator (with 'Post messages') in \"{chat_title}\".",
+            },
         )
 
     can_post = tg.derive_can_post(chat_type, bot_member)
@@ -347,6 +363,10 @@ async def link_channel(ctx, params: LinkChannelParams) -> ActionResult:
             f"The bot is an admin on \"{chat_title}\" but doesn't have 'Post messages' permission — "
             "grant it in Telegram's channel admin settings, then link it again.",
             code=TG_BOT_CANNOT_POST,
+            needs_human={
+                "kind": "means",
+                "what": f"Grant 'Post messages' permission to the Telegram bot in \"{chat_title}\".",
+            },
         )
 
     await storage.save_channel_record_for_user(ctx, ctx.user.imperal_id, {

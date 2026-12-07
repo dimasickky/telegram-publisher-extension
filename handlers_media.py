@@ -153,6 +153,10 @@ async def upload_post_photo(ctx, params: UploadPostPhotoParams) -> ActionResult:
             "Connect your Telegram account first — the photo is uploaded through your own chat "
             "with the bot.",
             code=TG_NOT_LINKED,
+            needs_human={
+                "kind": "means",
+                "what": "Connect your Telegram account via the Telegram sidebar or connect_telegram.",
+            },
         )
 
     try:

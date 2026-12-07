@@ -181,10 +181,15 @@ async def post_to_channel(ctx, params: PostToChannelParams) -> ActionResult:
             code=TG_CHANNEL_NOT_FOUND,
         )
     if not record.get("can_post", False):
+        chat_title = record.get("chat_title", params.channel_id)
         return ActionResult.error(
-            f"The bot is admin on \"{record.get('chat_title', params.channel_id)}\" but doesn't have "
+            f"The bot is admin on \"{chat_title}\" but doesn't have "
             "'Post messages' permission — grant it from Telegram's channel admin settings and try again.",
             code=TG_BOT_CANNOT_POST,
+            needs_human={
+                "kind": "means",
+                "what": f"Grant 'Post messages' permission to the Telegram bot in \"{chat_title}\".",
+            },
         )
 
     photo, from_staging = await _resolve_photo(ctx, params)
@@ -324,6 +329,10 @@ async def post_to_channels(ctx, params: PostToChannelsParams) -> ActionResult:
         return ActionResult.error(
             f"Bot lacks 'Post messages' permission on: {', '.join(no_perm_channels)}. Grant permission in channel settings.",
             code=TG_BOT_CANNOT_POST,
+            needs_human={
+                "kind": "means",
+                "what": f"Grant 'Post messages' permission to the Telegram bot on: {', '.join(no_perm_channels)}.",
+            },
         )
 
     photo, from_staging = await _resolve_photo(ctx, PostToChannelParams(
