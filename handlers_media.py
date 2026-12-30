@@ -34,10 +34,10 @@ The slot is cleared automatically once a post that used it is actually
 published (see handlers_publish.post_to_channel), so a photo cannot silently
 ride along on the next, unrelated post.
 """
-import base64
 import logging
 
 from imperal_sdk import ActionResult, ui
+from imperal_sdk.files import FileRefError, read_file_param
 
 from app import chat
 from models import UploadPostPhotoParams, _NoParams, StagedPhotoResult
@@ -59,24 +59,29 @@ log = logging.getLogger("telegram-publisher")
 _MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 
-def _extract_b64(payload) -> tuple[str, str, str]:
-    """Return (data_base64, filename, content_type) from a FileUpload payload.
+def _read_uploaded_photo(payload) -> tuple[bytes | None, str, str, str | None]:
+    """Decode an uploaded photo using SDK v6.20.0 ``read_file_param``.
 
-    Same shape/parsing as notes/handlers_attachments.py and
-    tasks/handlers_attachments.py: the panel sends a list[dict] (or a single
-    dict) with data_base64/name/content_type; a data: URI prefix is stripped
-    if present.
+    Accepts either a list[dict] (panel ui.FileUpload) or a single dict (direct
+    call / resolved FileRef). Fails closed on unresolved FileRef handles,
+    invalid base64, or files exceeding Telegram's 10 MB photo cap.
     """
     if isinstance(payload, list) and payload:
-        item = payload[0] if isinstance(payload[0], dict) else {}
+        item = payload[0] if isinstance(payload[0], dict) else None
     elif isinstance(payload, dict):
         item = payload
     else:
-        return "", "", ""
-    b64 = item.get("data_base64", "")
-    if b64.startswith("data:") and "," in b64:
-        b64 = b64.split(",", 1)[1]
-    return b64, item.get("name", "photo.jpg"), item.get("content_type", "image/jpeg")
+        item = None
+    if not item:
+        return None, "", "", "missing"
+
+    try:
+        incoming = read_file_param(item, max_bytes=_MAX_PHOTO_BYTES)
+    except FileRefError as exc:
+        return None, str(item.get("name") or item.get("filename") or "photo.jpg"), "", str(exc)
+
+    mime = incoming.mime_type if incoming.mime_type != "application/octet-stream" else "image/jpeg"
+    return incoming.data, incoming.name or "photo.jpg", mime, None
 
 
 def _staged_ui(record: dict):
@@ -122,25 +127,23 @@ def _staged_ui(record: dict):
 )
 async def upload_post_photo(ctx, params: UploadPostPhotoParams) -> ActionResult:
     """Upload image bytes to Telegram, keep the returned file_id as the pending photo."""
-    b64, filename, content_type = _extract_b64(params.files)
-    if not b64:
+    data, filename, content_type, decode_err = _read_uploaded_photo(params.files)
+    if decode_err == "missing":
         return ActionResult.error(
             "No image received. Attach the photo using the upload area in the Telegram panel — "
             "a file attached to a chat message doesn't reach this extension.",
             code=TG_PHOTO_UPLOAD_FAILED,
         )
-
-    try:
-        data = base64.b64decode(b64)
-    except Exception:
-        return ActionResult.error("That upload isn't valid image data.", code=TG_PHOTO_UPLOAD_FAILED)
-
-    if len(data) > _MAX_PHOTO_BYTES:
-        mb = len(data) / (1024 * 1024)
+    if decode_err or data is None:
+        if "byte limit" in (decode_err or ""):
+            return ActionResult.error(
+                f"That image exceeds Telegram's 10 MB limit for a photo. "
+                "Compress or resize it and upload again.",
+                code=TG_PHOTO_TOO_LARGE,
+            )
         return ActionResult.error(
-            f"That image is {mb:.1f} MB — Telegram's limit for a photo is 10 MB. "
-            "Compress or resize it and upload again.",
-            code=TG_PHOTO_TOO_LARGE,
+            f"That upload isn't valid image data: {decode_err or 'empty payload'}.",
+            code=TG_PHOTO_UPLOAD_FAILED,
         )
 
     # The bot can only upload into a chat it can write to. The author's own DM

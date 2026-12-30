@@ -2,6 +2,12 @@
 
 All notable changes to Telegram Publisher are documented here.
 
+## v0.10.0 — 2026-12-30 — Imperal SDK v6.20.0 File Bus Hardening
+
+### Changed
+- **File Bus Upload Decoding (`handlers_media.py`)** — migrated `upload_post_photo` decoding to `imperal_sdk.files.read_file_param(..., max_bytes=10 MB)` with fail-closed `FileRefError` handling.
+- **Dependencies & Manifest (`app.py`, `requirements.txt`, `imperal.json`)** — bumped to `v0.10.0`, pinned `imperal-sdk>=6.20.0`, and rebuilt `imperal.json`.
+
 ## v0.9.0 — 2026-12-07 — SDK 6.18.1 `needs_human` Auth Contract & Sidebar Redesign
 
 ### Added
