@@ -2,6 +2,18 @@
 
 All notable changes to Telegram Publisher are documented here.
 
+## v0.11.0 — 2026-12-31 — Canonical Markdown -> Telegram HTML & WYSIWYG Draft Parity
+
+### Added
+- **Canonical Formatting Pipeline (`telegram_format.py`)** — pure-stdlib Markdown -> Telegram Bot API HTML converter (`render_telegram_html` with `format="auto"|"markdown"|"html"`), strict entity escaping (`&`, `<`, `>`), GFM tables, lists, blockquotes, links, fenced/inline code, tag balancing (`balance_telegram_html`), visible character counting (`visible_len`), tag-safe truncation (`truncate_telegram_html`), and panel preview newline adaptation (`telegram_html_for_panel_preview`).
+- **Two-Step HTTP 400 Fallback (`telegram_client.py`)** — added `tg_send_html` with automatic recovery on Telegram entity parse errors (Step A: `force_telegram_html_safe` allowlist re-sanitization + tag balancing; Step B: clean plain-text fallback without `parse_mode` so drafts and posts never disappear silently).
+- **Test Coverage (`tests/test_telegram_format.py`, `tests/test_post_to_channel.py`, `tests/test_post_to_channels.py`, `tests/test_generate_draft.py`)** — 78 unit tests covering Markdown/HTML parity across panel preview, DM draft, and live publish, crosspost previews/DMs, visible length limits, tag-safe truncation, `<tg-spoiler>` normalization, and two-step 400 fallback.
+
+### Changed
+- **WYSIWYG Publishing & Crossposting (`handlers_publish.py`, `models.py`)** — added `format: Literal["auto", "markdown", "html"] = "auto"` to `PostToChannelParams` and `PostToChannelsParams`; unified rendering across panel `ui.Html` preview, DM drafts (`parse_mode="HTML"` with `tg_ok` logging + fallback), and confirmed channel publishing; checked Telegram's 1024/4096 caps against `visible_len(rendered_html)` instead of raw markup length; added WYSIWYG preview UI and draft DM delivery for `post_to_channels(confirm=False)`.
+- **AI Draft Generator (`handlers_generate.py`)** — replaced invalid `<spoiler>` with `<tg-spoiler>` in `_ALLOWED_TAGS`, updated prompt for Markdown + Telegram HTML support, normalized legacy `<spoiler>` tags, and replaced raw `text[:char_limit]` slicing with tag-safe `truncate_telegram_html`.
+- **Manifest (`app.py`, `imperal.json`)** — bumped version to `v0.11.0` and rebuilt `imperal.json`.
+
 ## v0.10.0 — 2026-12-30 — Imperal SDK v6.20.0 File Bus Hardening
 
 ### Changed

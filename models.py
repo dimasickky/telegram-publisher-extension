@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from imperal_sdk import sdl
 
@@ -33,10 +35,21 @@ class LinkChannelParams(BaseModel):
 class PostToChannelParams(BaseModel):
     channel_id: str = Field(description="Channel id from a previous list_telegram_channels call — never invent it")
     text: str = Field(description=(
-        "Post body. Accepts a LIMITED HTML subset only — Telegram channel posts "
-        "support b/i/u/s/a/code/pre/blockquote/spoiler, NOT headings/tables/"
-        "lists as HTML elements. Plain text also works unformatted."
+        "Post body. Standard Markdown (**bold**, *italic*, ~~strike~~, ||spoiler||, `code`, "
+        "```pre```, [label](url), > blockquote, # headings, lists, tables) is supported out of "
+        "the box and automatically rendered to valid, entity-escaped Telegram HTML. Telegram's "
+        "HTML subset (b/i/u/s/a/code/pre/blockquote/tg-spoiler — use <tg-spoiler>, never "
+        "<spoiler>) and plain text are also supported."
     ))
+    format: Literal["auto", "markdown", "html"] = Field(
+        default="auto",
+        description=(
+            "Input text format: 'auto' (default — converts Markdown to Telegram HTML while "
+            "preserving valid Telegram HTML tags and normalizing <spoiler> to <tg-spoiler>), "
+            "'markdown' (always render as Markdown -> Telegram HTML), or 'html' (treat as "
+            "Telegram HTML and sanitize/balance tags)."
+        ),
+    )
     photo_url: str | None = Field(default=None, description=(
         "Optional PUBLIC image URL to attach as a photo post (caption = text). Leave empty to "
         "use the photo the user uploaded through the panel, if one is pending — it is attached "
@@ -84,9 +97,21 @@ class PostToChannelsParams(BaseModel):
         description="List of channel IDs to publish this post to — must be linked channels from list_telegram_channels",
     )
     text: str = Field(description=(
-        "Post body. Accepts a LIMITED HTML subset only — Telegram channel posts "
-        "support b/i/u/s/a/code/pre/blockquote/spoiler. Plain text also works unformatted."
+        "Post body. Standard Markdown (**bold**, *italic*, ~~strike~~, ||spoiler||, `code`, "
+        "```pre```, [label](url), > blockquote, # headings, lists, tables) is supported out of "
+        "the box and automatically rendered to valid, entity-escaped Telegram HTML. Telegram's "
+        "HTML subset (b/i/u/s/a/code/pre/blockquote/tg-spoiler — use <tg-spoiler>, never "
+        "<spoiler>) and plain text are also supported."
     ))
+    format: Literal["auto", "markdown", "html"] = Field(
+        default="auto",
+        description=(
+            "Input text format: 'auto' (default — converts Markdown to Telegram HTML while "
+            "preserving valid Telegram HTML tags and normalizing <spoiler> to <tg-spoiler>), "
+            "'markdown' (always render as Markdown -> Telegram HTML), or 'html' (treat as "
+            "Telegram HTML and sanitize/balance tags)."
+        ),
+    )
     photo_url: str | None = Field(default=None, description="Optional PUBLIC image URL to attach as a photo post")
     disable_preview: bool = Field(default=False, description="Suppress link preview card for URLs in the text")
     confirm: bool = Field(

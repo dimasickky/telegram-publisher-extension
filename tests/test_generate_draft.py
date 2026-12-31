@@ -107,3 +107,29 @@ def test_sample_tone_matching_does_not_override_the_length_target():
     prompt = handlers_generate._build_prompt("x", 4096, ["tiny post"])
     assert "tone" in prompt.lower()
     assert "TARGET, not the limit" in prompt
+
+
+def test_prompt_uses_valid_tg_spoiler_tag_not_invalid_spoiler():
+    """Telegram Bot API requires <tg-spoiler>; <spoiler> triggers HTTP 400."""
+    assert "tg-spoiler" in handlers_generate._ALLOWED_TAGS
+    allowed_set = {t.strip() for t in handlers_generate._ALLOWED_TAGS.split(",")}
+    assert "spoiler" not in allowed_set
+    prompt = handlers_generate._build_prompt("secret feature", 4096, [])
+    assert "tg-spoiler" in prompt
+
+
+@pytest.mark.asyncio
+async def test_generate_draft_normalizes_spoiler_and_truncates_tag_safely():
+    """Legacy <spoiler> tags are normalized to <tg-spoiler>, and truncation never
+    slices mid-tag leaving broken HTML."""
+    ctx = await _seeded_ctx()
+    body = "<b>" + ("w" * 1100) + "</b> <spoiler>secret</spoiler>"
+    ctx.ai.set_response("Write a new post about: photo", body)
+    result = await handlers_generate.generate_draft(
+        ctx, GenerateDraftParams(channel_id="-100123", brief="photo", has_photo=True, sample_size=0))
+    assert result.status == "success"
+    out = result.data.text
+    assert "<spoiler>" not in out
+    assert out.startswith("<b>") and out.endswith("</b>")
+    from telegram_format import visible_len
+    assert visible_len(out) <= 1024

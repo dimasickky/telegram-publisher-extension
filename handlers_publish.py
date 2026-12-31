@@ -14,6 +14,7 @@ belt-and-suspenders:
      rights are granular, "is admin" != "can post" is a real, distinct
      state Telegram allows.
 """
+import html
 import logging
 
 from imperal_sdk import ActionResult, ui
@@ -26,6 +27,12 @@ from models import (
 from error_codes import TG_CHANNEL_NOT_FOUND, TG_BOT_CANNOT_POST, TG_SEND_FAILED, TG_BOT_UNREACHABLE
 import storage
 import telegram_client as tg
+from telegram_format import (
+    render_telegram_html,
+    telegram_html_for_panel_preview,
+    truncate_telegram_html,
+    visible_len,
+)
 
 log = logging.getLogger("telegram-publisher")
 
@@ -53,10 +60,15 @@ async def _resolve_photo(ctx, params: PostToChannelParams) -> tuple[str | None, 
     return None, False
 
 
-def _preview_ui(record: dict, params: PostToChannelParams, staged: dict | None = None):
+def _preview_ui(
+    record: dict,
+    params: PostToChannelParams,
+    rendered_html: str,
+    staged: dict | None = None,
+):
     """Render exactly what post_to_channel would send, so the draft looks the
-    same in chat as the real Telegram post would: same HTML subset, same
-    photo (if any), plus the confirmation reminder itself."""
+    same in chat as the real Telegram post would: same canonical Telegram HTML,
+    same photo (if any), plus the confirmation reminder itself."""
     chat_title = record.get("chat_title", params.channel_id)
     children = [
         ui.Stack(direction="h", gap=2, children=[
@@ -76,7 +88,7 @@ def _preview_ui(record: dict, params: PostToChannelParams, staged: dict | None =
             ui.Icon("Image"),
             ui.Text(f"With photo: {name}{dims}", variant="caption"),
         ]))
-    children.append(ui.Html(content=params.text or "<i>(empty)</i>", theme="dark"))
+    children.append(ui.Html(content=telegram_html_for_panel_preview(rendered_html), theme="dark"))
     children.append(ui.Alert(
         title="Not sent yet",
         message="This is a preview only — nothing has been posted to Telegram. "
@@ -86,59 +98,108 @@ def _preview_ui(record: dict, params: PostToChannelParams, staged: dict | None =
     return ui.Stack(gap=3, children=children)
 
 
-async def _dm_draft_to_user(ctx, record: dict, params: PostToChannelParams,
-                            photo: str | None = None) -> None:
-    """Best-effort: have the SAME bot that will actually publish the post also
-    DM the linked Telegram user a plain-text draft of it and where it's
-    headed — no inline buttons, just a message, since confirmation stays in
-    chat with Webbee (a second post_to_channel call with confirm=true). This
-    is purely so the draft is seen from inside the bot's own chat, not only
-    as a card in the Imperal chat UI.
+def _crosspost_preview_ui(
+    resolved_channels: list[dict],
+    params: PostToChannelsParams,
+    rendered_html: str,
+    staged: dict | None = None,
+):
+    """WYSIWYG preview card for post_to_channels (confirm=false)."""
+    titles = [rec.get("chat_title", str(rec.get("chat_id", ""))) for rec in resolved_channels]
+    target_label = ", ".join(f"\"{t}\"" for t in titles)
+    children = [
+        ui.Stack(direction="h", gap=2, children=[
+            ui.Icon("Send"),
+            ui.Text(f"Crosspost draft ({len(titles)}) \u2192 {target_label}"),
+        ]),
+    ]
+    if params.photo_url:
+        children.append(ui.Image(src=params.photo_url, alt="Post photo"))
+    elif staged:
+        name = staged.get("name") or "attached photo"
+        dims = f" · {staged['width']}×{staged['height']}" if staged.get("width") else ""
+        children.append(ui.Stack(direction="h", gap=2, children=[
+            ui.Icon("Image"),
+            ui.Text(f"With photo: {name}{dims}", variant="caption"),
+        ]))
+    children.append(ui.Html(content=telegram_html_for_panel_preview(rendered_html), theme="dark"))
+    children.append(ui.Alert(
+        title="Not sent yet",
+        message=(
+            f"This is a preview only — nothing has been posted to Telegram yet. "
+            f"Call post_to_channels again with confirm=true to publish to all {len(titles)} channel(s)."
+        ),
+        type="info",
+    ))
+    return ui.Stack(gap=3, children=children)
 
-    Fire-and-forget by design: the in-chat preview (_preview_ui, already
-    rendered by the caller) is the source of truth for the ActionResult — a
-    failure to DM (user never linked telegram_user_id, blocked the bot,
-    transport hiccup) must never turn a successful preview into an error, so
-    any failure here is only logged, never raised or returned.
+
+def _build_draft_dm_html(target_label: str, rendered_html: str, max_visible: int) -> str:
+    """Wrap the rendered Telegram HTML body in escaped draft framing while
+    keeping total visible length within `max_visible` via tag-safe truncation."""
+    header = f"\U0001F4DD <b>Draft</b> \u2014 will post to {html.escape(target_label, quote=False)}:\n\n"
+    footer = "\n\n<i>Not sent yet. Confirm back in chat with Webbee to actually publish it.</i>"
+    body = rendered_html if rendered_html else "<i>(empty)</i>"
+    framing_len = visible_len(header) + visible_len(footer)
+    body_budget = max(0, max_visible - framing_len)
+    if visible_len(body) > body_budget:
+        suffix = "\u2026" if body_budget >= 4 else ""
+        body = truncate_telegram_html(body, body_budget, suffix=suffix)
+    return f"{header}{body}{footer}"
+
+
+async def _dm_draft_to_user(
+    ctx,
+    target_label: str,
+    rendered_html: str,
+    *,
+    photo_url: str | None = None,
+    photo: str | None = None,
+) -> None:
+    """Best-effort WYSIWYG draft DM: send the exact same canonical Telegram HTML
+    that confirm=true will publish, using `parse_mode="HTML"` plus the two-step
+    400 fallback (`force_telegram_html_safe` -> plain text) so a draft never
+    vanishes silently.
+
+    Fire-and-forget by design: the in-chat preview (`_preview_ui`) is the
+    source of truth for the ActionResult — a failure to DM (user never linked
+    telegram_user_id, blocked the bot, transport hiccup) is logged, never
+    raised or turned into a preview error.
     """
     try:
         link = await storage.get_telegram_user_link(ctx)
         if not link or not link.get("telegram_user_id"):
             return  # user never linked their Telegram account to this bot — nothing to DM
-        chat_title = record.get("chat_title", params.channel_id)
-        lines = [f"\U0001F4DD Draft \u2014 will post to \u201c{chat_title}\u201d:", ""]
-        lines.append(params.text or "(empty)")
-        lines.append("")
-        lines.append(
-            "Not sent yet. Confirm back in chat with Webbee to actually publish it."
-        )
-        text = "\n".join(lines)
-        # NO parse_mode here, deliberately. This DM is a plain-text PREVIEW of the
-        # post, wrapped in our own framing ("📝 Draft — will post to …"). Asking
-        # Telegram to parse it as HTML makes the whole send fail whenever the draft
-        # contains markup Telegram's limited subset rejects — an unclosed tag, or a
-        # heading/list the model produced — and since this helper swallows every
-        # exception by design, the draft would then vanish with no trace anywhere:
-        # the post publishes fine on confirm, but the preview DM silently never
-        # arrives. Sending the raw text shows the author exactly what they wrote,
-        # tags included, which is what a draft should show anyway.
-        if params.photo_url:
-            await tg.tg_call(ctx, "sendPhoto", {
-                "chat_id": link["telegram_user_id"], "photo": params.photo_url,
-                "caption": text[:1024],
-            })
-        elif photo:
-            # Staged photo: `photo` is a file_id, which sendPhoto accepts in the
-            # exact same field as a URL.
-            await tg.tg_call(ctx, "sendPhoto", {
-                "chat_id": link["telegram_user_id"], "photo": photo,
-                "caption": text[:1024],
-            })
+
+        media_photo = photo_url or photo
+        if media_photo:
+            dm_html = _build_draft_dm_html(target_label, rendered_html, tg._MAX_CAPTION_LEN)
+            resp = await tg.tg_send_html(
+                ctx,
+                "sendPhoto",
+                {"chat_id": link["telegram_user_id"], "photo": media_photo, "caption": dm_html},
+                text_field="caption",
+                max_visible=tg._MAX_CAPTION_LEN,
+            )
         else:
-            await tg.tg_call(ctx, "sendMessage", {
-                "chat_id": link["telegram_user_id"], "text": text[:4096],
-                "disable_web_page_preview": True,
-            })
+            dm_html = _build_draft_dm_html(target_label, rendered_html, tg._MAX_TEXT_LEN)
+            resp = await tg.tg_send_html(
+                ctx,
+                "sendMessage",
+                {
+                    "chat_id": link["telegram_user_id"],
+                    "text": dm_html,
+                    "disable_web_page_preview": True,
+                },
+                text_field="text",
+                max_visible=tg._MAX_TEXT_LEN,
+            )
+        if not tg.tg_ok(resp):
+            log.warning(
+                "post_to_channel: Telegram rejected draft DM (%s): %s",
+                getattr(resp, "status_code", "?"),
+                tg.tg_error_from(resp),
+            )
     except Exception as e:
         log.warning("post_to_channel: could not DM draft to linked user: %s", e)
 
@@ -195,47 +256,69 @@ async def post_to_channel(ctx, params: PostToChannelParams) -> ActionResult:
     photo, from_staging = await _resolve_photo(ctx, params)
     staged_meta = await storage.get_staged_photo(ctx) if from_staging else None
 
-    # A photo post is captioned, and Telegram caps captions at 1024 characters
-    # against 4096 for a plain message — so the limit depends on whether this
-    # post carries an image, including one picked up from the staging slot.
-    max_len = 1024 if photo else 4096
-    if len(params.text) > max_len:
+    # Render once into canonical Telegram HTML so panel preview, DM draft, and
+    # live channel publication are strictly WYSIWYG and never disagree.
+    rendered_html = render_telegram_html(params.text, fmt=params.format)
+
+    # A photo post is captioned, and Telegram caps captions at 1024 visible
+    # characters against 4096 for a plain message — so measure visible_len on
+    # the rendered HTML (tags stripped, entities unescaped), matching Telegram.
+    max_len = tg._MAX_CAPTION_LEN if photo else tg._MAX_TEXT_LEN
+    vis_len = visible_len(rendered_html)
+    if vis_len > max_len:
         extra = " (a post with a photo is a captioned post, and captions are capped lower)" if photo else ""
         return ActionResult.error(
-            f"Post text is too long — {len(params.text)} characters against Telegram's "
+            f"Post text is too long — {vis_len} characters against Telegram's "
             f"{max_len}-character limit{extra}. Shorten it and try again.",
             code="TG_MESSAGE_TOO_LONG",
         )
 
+    chat_title = record.get("chat_title", params.channel_id)
     if not params.confirm:
         await ctx.log(
             f"post_to_channel: preview only (awaiting confirm) \u2014 channel '{params.channel_id}'",
             level="info",
         )
-        await _dm_draft_to_user(ctx, record, params, photo=photo)
+        await _dm_draft_to_user(
+            ctx,
+            f"\"{chat_title}\"",
+            rendered_html,
+            photo_url=params.photo_url,
+            photo=photo,
+        )
         return ActionResult.success(
             PostResult(
                 id=params.channel_id, title="Draft", kind="telegram_post_draft",
                 channel_id=params.channel_id, needs_confirmation=True,
             ),
             summary=(
-                f"Draft ready for \"{record.get('chat_title', params.channel_id)}\" \u2014 nothing sent yet. "
+                f"Draft ready for \"{chat_title}\" \u2014 nothing sent yet. "
                 "Call again with confirm=true to publish it."
             ),
-            ui=_preview_ui(record, params, staged=staged_meta),
+            ui=_preview_ui(record, params, rendered_html, staged=staged_meta),
         )
 
     try:
         if photo:
-            resp = await tg.tg_call(ctx, "sendPhoto", {
-                "chat_id": record["chat_id"], "photo": photo, "caption": params.text,
-                "parse_mode": "HTML",
-            })
+            resp = await tg.tg_send_html(
+                ctx,
+                "sendPhoto",
+                {"chat_id": record["chat_id"], "photo": photo, "caption": rendered_html},
+                text_field="caption",
+                max_visible=tg._MAX_CAPTION_LEN,
+            )
         else:
-            resp = await tg.tg_call(ctx, "sendMessage", {
-                "chat_id": record["chat_id"], "text": params.text, "parse_mode": "HTML",
-                "disable_web_page_preview": params.disable_preview,
-            })
+            resp = await tg.tg_send_html(
+                ctx,
+                "sendMessage",
+                {
+                    "chat_id": record["chat_id"],
+                    "text": rendered_html,
+                    "disable_web_page_preview": params.disable_preview,
+                },
+                text_field="text",
+                max_visible=tg._MAX_TEXT_LEN,
+            )
     except Exception as e:
         log.error("post_to_channel: transport error: %s", e)
         return ActionResult.error("Could not reach Telegram — try again shortly.", retryable=True, code=TG_BOT_UNREACHABLE)
@@ -338,14 +421,18 @@ async def post_to_channels(ctx, params: PostToChannelsParams) -> ActionResult:
     photo, from_staging = await _resolve_photo(ctx, PostToChannelParams(
         channel_id=channel_ids[0], text=params.text, photo_url=params.photo_url,
     ))
-    max_len = 1024 if photo else 4096
-    if len(params.text) > max_len:
+    staged_meta = await storage.get_staged_photo(ctx) if from_staging else None
+
+    rendered_html = render_telegram_html(params.text, fmt=params.format)
+    max_len = tg._MAX_CAPTION_LEN if photo else tg._MAX_TEXT_LEN
+    vis_len = visible_len(rendered_html)
+    if vis_len > max_len:
         return ActionResult.error(
-            f"Post text is too long ({len(params.text)} chars). Limit is {max_len} chars.",
+            f"Post text is too long ({vis_len} chars). Limit is {max_len} chars.",
             code="TG_MESSAGE_TOO_LONG",
         )
 
-    # Preview mode
+    # Preview mode — WYSIWYG panel card + formatted DM draft, matching post_to_channel
     if not params.confirm:
         results = [
             PostToChannelsItemResult(
@@ -355,6 +442,14 @@ async def post_to_channels(ctx, params: PostToChannelsParams) -> ActionResult:
             )
             for rec in resolved_channels
         ]
+        target_titles = ", ".join(f"\"{r.channel_title}\"" for r in results)
+        await _dm_draft_to_user(
+            ctx,
+            f"{len(resolved_channels)} channel(s) ({target_titles})",
+            rendered_html,
+            photo_url=params.photo_url,
+            photo=photo,
+        )
         return ActionResult.success(
             data=BulkPostResult(
                 id="crosspost_preview",
@@ -367,9 +462,10 @@ async def post_to_channels(ctx, params: PostToChannelsParams) -> ActionResult:
                 results=results,
             ),
             summary=(
-                f"Crosspost draft ready for {len(resolved_channels)} channel(s). "
+                f"Crosspost draft ready for {len(resolved_channels)} channel(s) \u2014 nothing sent yet. "
                 "Call again with confirm=true to publish to all of them."
             ),
+            ui=_crosspost_preview_ui(resolved_channels, params, rendered_html, staged=staged_meta),
         )
 
     # Execution with bounded semaphore to avoid Telegram API rate limits
@@ -380,15 +476,25 @@ async def post_to_channels(ctx, params: PostToChannelsParams) -> ActionResult:
         async with sem:
             try:
                 if photo:
-                    resp = await tg.tg_call(ctx, "sendPhoto", {
-                        "chat_id": rec["chat_id"], "photo": photo, "caption": params.text,
-                        "parse_mode": "HTML",
-                    })
+                    resp = await tg.tg_send_html(
+                        ctx,
+                        "sendPhoto",
+                        {"chat_id": rec["chat_id"], "photo": photo, "caption": rendered_html},
+                        text_field="caption",
+                        max_visible=tg._MAX_CAPTION_LEN,
+                    )
                 else:
-                    resp = await tg.tg_call(ctx, "sendMessage", {
-                        "chat_id": rec["chat_id"], "text": params.text, "parse_mode": "HTML",
-                        "disable_web_page_preview": params.disable_preview,
-                    })
+                    resp = await tg.tg_send_html(
+                        ctx,
+                        "sendMessage",
+                        {
+                            "chat_id": rec["chat_id"],
+                            "text": rendered_html,
+                            "disable_web_page_preview": params.disable_preview,
+                        },
+                        text_field="text",
+                        max_visible=tg._MAX_TEXT_LEN,
+                    )
                 if not tg.tg_ok(resp):
                     return PostToChannelsItemResult(
                         channel_id=cid_str,

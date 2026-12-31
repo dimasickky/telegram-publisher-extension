@@ -22,10 +22,11 @@ from error_codes import TG_CHANNEL_NOT_FOUND, TG_DRAFT_GENERATION_FAILED
 import storage
 from handlers_read import _fetch_recent_post_texts
 from telegram_client import _MAX_TEXT_LEN, _MAX_CAPTION_LEN
+from telegram_format import render_telegram_html, truncate_telegram_html, visible_len
 
 log = logging.getLogger("telegram-publisher")
 
-_ALLOWED_TAGS = "b, i, u, s, a, code, pre, blockquote, spoiler"
+_ALLOWED_TAGS = "b, i, u, s, a, code, pre, blockquote, tg-spoiler"
 
 
 def _build_prompt(brief: str, char_limit: int, samples: list[str]) -> str:
@@ -38,11 +39,12 @@ def _build_prompt(brief: str, char_limit: int, samples: list[str]) -> str:
     target_high = 1500 if char_limit > 1024 else 950
     constraints = (
         "You are writing a Telegram channel post. Hard constraints:\n"
-        f"- Output ONLY the post body — no explanation, no markdown fences, no quotes around it.\n"
-        f"- Max length: {char_limit} characters (Telegram's own hard cap for this post type).\n"
-        f"- Formatting: ONLY this limited HTML subset is allowed: {_ALLOWED_TAGS}. "
-        "Do NOT use Markdown (**bold**, # headings, - lists) and do NOT use <h1>/<ul>/<table> — "
-        "Telegram channel posts don't render them.\n"
+        f"- Output ONLY the post body — no explanation, no surrounding code fences, no quotes around it.\n"
+        f"- Max length: {char_limit} visible characters (Telegram's own hard cap for this post type).\n"
+        "- Formatting: standard Markdown (**bold**, *italic*, ~~strike~~, ||spoiler||, `code`, "
+        "[label](url), > blockquote) is preferred and automatically converted to Telegram HTML. "
+        f"Alternatively, you may use ONLY this Telegram HTML subset: {_ALLOWED_TAGS} "
+        "(use <tg-spoiler>, never <spoiler>; do NOT use <h1>/<ul>/<table>).\n"
         "- Plain unformatted text is also fine if no emphasis is needed."
     )
     constraints += (
@@ -118,8 +120,13 @@ async def generate_draft(ctx, params: GenerateDraftParams) -> ActionResult:
             retryable=True, code=TG_DRAFT_GENERATION_FAILED,
         )
 
-    if len(text) > char_limit:
-        text = text[:char_limit].rstrip()
+    # Normalize legacy invalid <spoiler> tags and apply tag-safe truncation
+    # against Telegram's visible character limit (never raw text[:char_limit]
+    # which can slice mid-tag and break HTML parsing).
+    text = text.replace("<spoiler>", "<tg-spoiler>").replace("</spoiler>", "</tg-spoiler>")
+    rendered = render_telegram_html(text, fmt="auto")
+    if visible_len(rendered) > char_limit:
+        text = truncate_telegram_html(rendered, char_limit)
 
     chat_title = record.get("chat_title", params.channel_id)
     summary = f"Draft written for \"{chat_title}\""

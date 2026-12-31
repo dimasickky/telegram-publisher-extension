@@ -1,8 +1,8 @@
 {
   "manifest_schema_version": 3,
-  "sdk_version": "6.20.0",
+  "sdk_version": "6.22.0",
   "app_id": "telegram-publisher-extension",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "name": "Telegram Publisher",
   "description": "Publish posts to your Telegram channels and read new posts for context — connect via one shared bot.",
   "icon": "icon.svg",
@@ -442,8 +442,19 @@
             "type": "string"
           },
           "text": {
-            "description": "Post body. Accepts a LIMITED HTML subset only — Telegram channel posts support b/i/u/s/a/code/pre/blockquote/spoiler, NOT headings/tables/lists as HTML elements. Plain text also works unformatted.",
+            "description": "Post body. Standard Markdown (**bold**, *italic*, ~~strike~~, ||spoiler||, `code`, ```pre```, [label](url), > blockquote, # headings, lists, tables) is supported out of the box and automatically rendered to valid, entity-escaped Telegram HTML. Telegram's HTML subset (b/i/u/s/a/code/pre/blockquote/tg-spoiler — use <tg-spoiler>, never <spoiler>) and plain text are also supported.",
             "title": "Text",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input text format: 'auto' (default — converts Markdown to Telegram HTML while preserving valid Telegram HTML tags and normalizing <spoiler> to <tg-spoiler>), 'markdown' (always render as Markdown -> Telegram HTML), or 'html' (treat as Telegram HTML and sanitize/balance tags).",
+            "enum": [
+              "auto",
+              "markdown",
+              "html"
+            ],
+            "title": "Format",
             "type": "string"
           },
           "photo_url": {
@@ -611,8 +622,19 @@
             "type": "array"
           },
           "text": {
-            "description": "Post body. Accepts a LIMITED HTML subset only — Telegram channel posts support b/i/u/s/a/code/pre/blockquote/spoiler. Plain text also works unformatted.",
+            "description": "Post body. Standard Markdown (**bold**, *italic*, ~~strike~~, ||spoiler||, `code`, ```pre```, [label](url), > blockquote, # headings, lists, tables) is supported out of the box and automatically rendered to valid, entity-escaped Telegram HTML. Telegram's HTML subset (b/i/u/s/a/code/pre/blockquote/tg-spoiler — use <tg-spoiler>, never <spoiler>) and plain text are also supported.",
             "title": "Text",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input text format: 'auto' (default — converts Markdown to Telegram HTML while preserving valid Telegram HTML tags and normalizing <spoiler> to <tg-spoiler>), 'markdown' (always render as Markdown -> Telegram HTML), or 'html' (treat as Telegram HTML and sanitize/balance tags).",
+            "enum": [
+              "auto",
+              "markdown",
+              "html"
+            ],
+            "title": "Format",
             "type": "string"
           },
           "photo_url": {

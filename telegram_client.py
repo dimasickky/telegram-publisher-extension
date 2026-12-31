@@ -6,6 +6,16 @@ unlike wp_client.py's Basic Auth (which IS per-user) — the bot identity is
 constant, only chat_id varies per call.
 """
 from datetime import datetime, timezone
+import logging
+
+from telegram_format import (
+    force_telegram_html_safe,
+    is_telegram_parse_error,
+    telegram_html_to_plain,
+    truncate_telegram_html,
+)
+
+log = logging.getLogger("telegram-publisher")
 
 _API_ROOT = "https://api.telegram.org"
 _MAX_TEXT_LEN = 4096       # Telegram's own hard cap for a text message/caption segment
@@ -37,6 +47,70 @@ async def tg_call(ctx, method: str, json_body: dict | None = None):
     token = await _bot_token(ctx)
     url = f"{_API_ROOT}/bot{token}/{method}"
     return await ctx.http.post(url, json=json_body or {})
+
+
+async def tg_send_html(
+    ctx,
+    method: str,
+    payload: dict,
+    *,
+    text_field: str = "text",
+    max_visible: int | None = None,
+):
+    """Send a Telegram HTML message/caption with canonical two-step 400 fallback.
+
+    Mirrors Imperal's primary Telegram connector pipeline:
+      1. Send with ``parse_mode="HTML"`` (using tag-safe truncation if needed).
+      2. Step A fallback: if Telegram returns a 400 entity/tag parse error,
+         aggressively re-sanitize and re-balance via ``force_telegram_html_safe``
+         and retry with ``parse_mode="HTML"``.
+      3. Step B fallback: if Telegram still rejects it with a parse error, strip
+         HTML to clean plain text (``telegram_html_to_plain``) and send without
+         ``parse_mode`` so the message never disappears silently.
+    """
+    raw_html = str(payload.get(text_field) or "")
+    if max_visible is not None:
+        raw_html = truncate_telegram_html(raw_html, max_visible)
+
+    attempt1 = {**payload, text_field: raw_html, "parse_mode": "HTML"}
+    resp = await tg_call(ctx, method, attempt1)
+    if tg_ok(resp):
+        return resp
+
+    status = getattr(resp, "status_code", 0) or 0
+    desc = tg_description(resp)
+    if not is_telegram_parse_error(status, desc):
+        return resp
+
+    # Step A: aggressive allowlist sanitization + tag balancing, still HTML
+    log.warning(
+        "tg_send_html: %s rejected HTML (%s: %s) — retrying with force_telegram_html_safe",
+        method, status, desc,
+    )
+    safe_html = force_telegram_html_safe(raw_html)
+    if max_visible is not None:
+        safe_html = truncate_telegram_html(safe_html, max_visible)
+    attempt2 = {**payload, text_field: safe_html, "parse_mode": "HTML"}
+    resp2 = await tg_call(ctx, method, attempt2)
+    if tg_ok(resp2):
+        return resp2
+
+    status2 = getattr(resp2, "status_code", 0) or 0
+    desc2 = tg_description(resp2)
+    if not is_telegram_parse_error(status2, desc2):
+        return resp2
+
+    # Step B: plain-text fallback without parse_mode
+    log.warning(
+        "tg_send_html: %s rejected sanitized HTML (%s: %s) — falling back to plain text",
+        method, status2, desc2,
+    )
+    plain = telegram_html_to_plain(safe_html)
+    if max_visible is not None and len(plain) > max_visible:
+        plain = plain[:max_visible].rstrip()
+    attempt3 = {k: v for k, v in payload.items() if k != "parse_mode"}
+    attempt3[text_field] = plain
+    return await tg_call(ctx, method, attempt3)
 
 
 async def tg_call_upload(ctx, method: str, field: str, filename: str,
