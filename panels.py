@@ -72,16 +72,18 @@ def _manual_link_card() -> ui.Card:
         title="Link Existing Chat",
         subtitle="Only needed if the bot was added before",
         content=ui.Stack(gap=2, children=[
+            ui.Text(
+                "Enter the channel @username, t.me link, or numeric chat ID (bot must already be admin).",
+                variant="caption",
+            ),
             ui.Form(
                 action="link_channel",
                 submit_label="Link Channel / Group",
                 children=[
+                    # Deployer DUI validator accepts only: on_submit, param_name, placeholder, value.
                     ui.Input(
-                        label="Channel @username, t.me link, or chat ID",
                         placeholder="@mychannel or -1001234567890",
-                        description="Make sure the bot is already an admin there.",
                         param_name="channel",
-                        required=True,
                     ),
                 ],
             ),
