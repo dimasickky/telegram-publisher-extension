@@ -85,12 +85,25 @@ def _build_prompt(brief: str, char_limit: int, samples: list[str]) -> str:
 async def generate_draft(ctx, params: GenerateDraftParams) -> ActionResult:
     """Sample recent posts (if requested and available) for tone, then ask
     ctx.ai.complete() to write a new post to the brief within Telegram's limits."""
-    record = await storage.get_channel_record(ctx, params.channel_id)
+    record, resolve_reason = await storage.resolve_channel_record(ctx, params.channel_id)
     if not record:
+        if resolve_reason == "no_channels":
+            return ActionResult.error(
+                "No Telegram channels or groups are linked yet — click 'Add to Channel' or 'Add to Group' "
+                "in the Telegram sidebar first.",
+                code=TG_CHANNEL_NOT_FOUND,
+            )
+        if resolve_reason == "ambiguous":
+            return ActionResult.error(
+                "Multiple Telegram channels/groups are linked and none is selected as default. "
+                "Click a channel in the Telegram sidebar to make it active, or pass channel_id explicitly.",
+                code=TG_CHANNEL_NOT_FOUND,
+            )
         return ActionResult.error(
             "That channel isn't linked — check list_telegram_channels for the right channel_id.",
             code=TG_CHANNEL_NOT_FOUND,
         )
+    resolved_channel_id = str(record["chat_id"])
 
     samples: list[str] = []
     sample_note = ""
@@ -128,7 +141,7 @@ async def generate_draft(ctx, params: GenerateDraftParams) -> ActionResult:
     if visible_len(rendered) > char_limit:
         text = truncate_telegram_html(rendered, char_limit)
 
-    chat_title = record.get("chat_title", params.channel_id)
+    chat_title = record.get("chat_title", resolved_channel_id)
     summary = f"Draft written for \"{chat_title}\""
     summary += f", matched to the tone of {len(samples)} recent post(s)" if samples else " (no tone sample used"
     summary += ")" if not samples else ""
@@ -137,8 +150,8 @@ async def generate_draft(ctx, params: GenerateDraftParams) -> ActionResult:
 
     return ActionResult.success(
         DraftResult(
-            id=params.channel_id, title="Draft", kind="telegram_draft",
-            channel_id=params.channel_id, text=text,
+            id=resolved_channel_id, title="Draft", kind="telegram_draft",
+            channel_id=resolved_channel_id, text=text,
             based_on_sample=bool(samples), sample_count=len(samples),
         ),
         summary=summary,

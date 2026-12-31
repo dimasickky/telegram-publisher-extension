@@ -37,6 +37,65 @@ def _channel_subtitle(record: dict) -> str:
     return " · ".join(parts)
 
 
+def _add_bot_bar(channel_url: str, group_url: str, manual_open: bool) -> list:
+    """Quick-connect buttons: native Telegram pickers + manual fallback toggle."""
+    buttons = []
+    if channel_url:
+        buttons.append(ui.Button(
+            "Add to Channel",
+            icon="Megaphone",
+            variant="primary",
+            size="sm",
+            on_click=ui.Open(channel_url),
+        ))
+    if group_url:
+        buttons.append(ui.Button(
+            "Add to Group",
+            icon="Users",
+            variant="secondary",
+            size="sm",
+            on_click=ui.Open(group_url),
+        ))
+    buttons.append(ui.Button(
+        "Close form" if manual_open else "Link by @",
+        icon="X" if manual_open else "Link",
+        variant="ghost",
+        size="sm",
+        on_click=ui.Call("__panel__sidebar", view="" if manual_open else "link_manual"),
+    ))
+    return buttons
+
+
+def _manual_link_card() -> ui.Card:
+    """Fallback GUI form to link an existing channel/group without typing in chat."""
+    return ui.Card(
+        title="Link Existing Chat",
+        subtitle="Only needed if the bot was added before",
+        content=ui.Stack(gap=2, children=[
+            ui.Form(
+                action="link_channel",
+                submit_label="Link Channel / Group",
+                children=[
+                    ui.Input(
+                        label="Channel @username, t.me link, or chat ID",
+                        placeholder="@mychannel or -1001234567890",
+                        description="Make sure the bot is already an admin there.",
+                        param_name="channel",
+                        required=True,
+                    ),
+                ],
+            ),
+            ui.Button(
+                "Cancel",
+                icon="X",
+                variant="ghost",
+                size="sm",
+                on_click=ui.Call("__panel__sidebar", view=""),
+            ),
+        ]),
+    )
+
+
 def _photo_section(staged: dict | None):
     """The attach-a-photo card: either the upload dropzone, or what's pending.
 
@@ -110,12 +169,13 @@ def _photo_section(staged: dict | None):
         "on_event:telegram-publisher-extension.connect_telegram,"
         "telegram-publisher-extension.channel_connected,"
         "telegram-publisher-extension.channel_disconnected,"
+        "telegram-publisher-extension.channel_selected,"
         "telegram-publisher-extension.photo_staged,"
         "telegram-publisher-extension.photo_cleared,"
         "telegram-publisher-extension.post_published"
     ),
 )
-async def sidebar(ctx, **kwargs):
+async def sidebar(ctx, view: str = "", **kwargs):
     link = await storage.get_telegram_user_link(ctx)
 
     if not link:
@@ -136,8 +196,8 @@ async def sidebar(ctx, **kwargs):
                 subtitle="3 steps to publish",
                 content=ui.Stack(gap=1, children=[
                     ui.Text("1. Click Connect Telegram and press Start in the bot", variant="caption"),
-                    ui.Text("2. Add the bot as admin with 'Post messages' in your channel", variant="caption"),
-                    ui.Text("3. Draft, attach media, and crosspost directly from chat", variant="caption"),
+                    ui.Text("2. Click Add to Channel or Add to Group right here in the sidebar", variant="caption"),
+                    ui.Text("3. Pick your active chat, attach media, and publish without typing IDs", variant="caption"),
                 ]),
             ))
         else:
@@ -150,6 +210,10 @@ async def sidebar(ctx, **kwargs):
 
     channels = await storage.list_channel_records(ctx)
     staged = await storage.get_staged_photo(ctx)
+    default_record = await storage.get_default_channel_record(ctx)
+    default_cid = str(default_record["chat_id"]) if default_record else ""
+    channel_url, group_url = await handlers_connect.create_add_bot_links(ctx)
+    manual_open = (view == "link_manual")
 
     tg_username = (link.get("telegram_username") or "").lstrip("@")
     header_title = f"@{tg_username}" if tg_username else "Telegram"
@@ -171,7 +235,7 @@ async def sidebar(ctx, **kwargs):
             ]),
             ui.Button(
                 "Refresh", icon="RefreshCw", variant="ghost", size="sm",
-                on_click=ui.Call("__panel__sidebar"),
+                on_click=ui.Call("__panel__sidebar", view=view),
             ),
         ],
     )
@@ -181,25 +245,28 @@ async def sidebar(ctx, **kwargs):
     if not channels:
         # Distinguish the ordinary case from the genuinely stuck one. Adding the bot
         # before connecting Telegram is now handled automatically (the promotion event
-        # is parked in tg_pending_channels and claimed on bind), so the only case left
-        # needing a manual nudge is a channel the bot joined when no webhook existed at
-        # all — Telegram delivered nothing then, never replays updates, and offers no
-        # method to list a bot's chats, so it has to be named explicitly.
+        # is parked in tg_pending_channels and claimed on bind). The native Telegram
+        # picker buttons let the user pick any channel or group directly in Telegram
+        # with admin rights pre-filled, and the manual form covers pre-webhook chats.
         body_children.append(ui.Card(
-            title="Linked Channels (0)",
-            subtitle="Waiting for channel promotion",
+            title="Connect a Channel or Group",
+            subtitle="Pick a chat directly in Telegram",
             content=ui.Stack(gap=2, children=[
                 ui.Empty(
-                    message="Add the bot as admin (with 'Post messages') "
-                            "to any channel or group and it'll appear here automatically.",
+                    message="Pick a channel or group in Telegram — required admin rights "
+                            "are pre-selected and it will appear here automatically.",
                     icon="Radio",
                 ),
-                ui.Text(
-                    "Already added the bot earlier? Ask in chat: \"link @yourchannel\".",
-                    variant="caption",
+                ui.Stack(
+                    direction="h",
+                    gap=2,
+                    wrap=True,
+                    children=_add_bot_bar(channel_url, group_url, manual_open),
                 ),
             ]),
         ))
+        if manual_open:
+            body_children.append(_manual_link_card())
     else:
         active = sum(1 for r in channels if r.get("can_post"))
         readonly_count = len(channels) - active
@@ -213,6 +280,16 @@ async def sidebar(ctx, **kwargs):
             ),
         ], columns=2))
 
+        body_children.append(ui.Stack(
+            direction="h",
+            gap=2,
+            wrap=True,
+            children=_add_bot_bar(channel_url, group_url, manual_open),
+        ))
+
+        if manual_open:
+            body_children.append(_manual_link_card())
+
         if readonly_count > 0:
             body_children.append(ui.Alert(
                 title="Read-only channel",
@@ -223,12 +300,26 @@ async def sidebar(ctx, **kwargs):
                 type="warning",
             ))
 
+        if len(channels) > 1 and not default_cid:
+            body_children.append(ui.Alert(
+                title="Pick an active chat",
+                message="Click any channel or group below so chat commands target it automatically.",
+                type="info",
+            ))
+
         items = []
         for r in channels:
             cid = str(r.get("chat_id"))
             title = r.get("chat_title", cid)
             username = (r.get("chat_username") or "").lstrip("@")
+            is_default = (cid == default_cid)
             actions = []
+            if not is_default:
+                actions.append({
+                    "icon": "Check",
+                    "label": "Set active",
+                    "on_click": ui.Call("set_default_telegram_channel", channel_id=cid),
+                })
             if username:
                 actions.append({
                     "icon": "ExternalLink",
@@ -243,14 +334,23 @@ async def sidebar(ctx, **kwargs):
                 id=cid,
                 title=title,
                 subtitle=_channel_subtitle(r),
+                meta="Active" if is_default else "",
                 icon=_channel_icon(r),
                 badge=_channel_badge(r),
+                selected=is_default,
+                on_click=ui.Call("set_default_telegram_channel", channel_id=cid),
                 actions=actions,
             ))
 
+        if default_record:
+            default_title = default_record.get("chat_title", default_cid)
+            list_subtitle = f"Active: {default_title} · {active}/{len(channels)} postable"
+        else:
+            list_subtitle = f"{active} of {len(channels)} ready to publish · Click to set active"
+
         body_children.append(ui.Card(
             title=f"Linked Channels ({len(channels)})",
-            subtitle=f"{active} of {len(channels)} ready to publish",
+            subtitle=list_subtitle,
             content=ui.List(
                 items=items,
                 searchable=len(items) > 5,

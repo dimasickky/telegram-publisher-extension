@@ -54,11 +54,18 @@ from imperal_sdk.chat.error_codes import INTERNAL, VALIDATION_MISSING_FIELD
 from imperal_sdk import sdl
 
 from app import chat, ext
-from models import ConnectTelegramParams, LinkChannelParams, TelegramChannel, _NoParams
+from models import (
+    ChannelIdParams,
+    ConnectTelegramParams,
+    LinkChannelParams,
+    TelegramChannel,
+    _NoParams,
+)
 from error_codes import (
     TG_BOT_CANNOT_POST,
     TG_BOT_NOT_ADMIN,
     TG_BOT_UNREACHABLE,
+    TG_CHANNEL_NOT_FOUND,
     TG_CHAT_NOT_REACHABLE,
     TG_NOT_CHANNEL_ADMIN,
     TG_NOT_LINKED,
@@ -120,6 +127,31 @@ async def create_connect_deep_link(ctx) -> str:
     code = _secrets_mod.token_urlsafe(16)
     await storage.save_link_code(ctx, code, ctx.user.imperal_id, tg.now_iso())
     return f"https://t.me/{username}?start={code}"
+
+
+async def create_add_bot_links(ctx) -> tuple[str, str]:
+    """Return official Telegram deep-links to add the bot as admin to a channel or group.
+
+    Uses Telegram's native picker deep-links (`core.telegram.org/api/links`):
+    - Channel: ``https://t.me/<bot>?startchannel&admin=post_messages+edit_messages+delete_messages``
+    - Group:   ``https://t.me/<bot>?startgroup&admin=delete_messages+pin_messages``
+
+    When the user picks a channel or group in Telegram and confirms, Telegram
+    delivers a ``my_chat_member`` update to our webhook, which auto-links the
+    chat and refreshes the sidebar — zero manual typing of @username or chat_id.
+    """
+    username = await _bot_username(ctx)
+    if not username:
+        return "", ""
+    channel_url = (
+        f"https://t.me/{username}?startchannel"
+        "&admin=post_messages+edit_messages+delete_messages"
+    )
+    group_url = (
+        f"https://t.me/{username}?startgroup"
+        "&admin=delete_messages+pin_messages"
+    )
+    return channel_url, group_url
 
 
 @chat.function(
@@ -198,18 +230,23 @@ async def get_telegram_connection_status(ctx, params: _NoParams) -> ActionResult
     action_type="read",
     description=(
         "List the Telegram channels/groups you've linked — where the bot has been added as "
-        "admin after you connected your Telegram account."
+        "admin after you connected your Telegram account. Includes which one is currently "
+        "selected as the active default in the sidebar."
     ),
     data_model=sdl.EntityList[TelegramChannel],
 )
 async def list_telegram_channels(ctx, params: _NoParams) -> ActionResult:
     """Read-only: list this user's tg_channels records."""
     rows = await storage.list_channel_records(ctx)
+    default_row = await storage.get_default_channel_record(ctx)
+    default_cid = str(default_row["chat_id"]) if default_row else ""
     channels = [
         TelegramChannel(
             id=str(r["chat_id"]), title=r.get("chat_title", str(r["chat_id"])), kind="telegram_channel",
             subtitle=r.get("chat_type", ""), chat_type=r.get("chat_type", ""),
-            can_post=r.get("can_post", False), linked_at=r.get("linked_at"),
+            can_post=r.get("can_post", False),
+            is_default=(str(r["chat_id"]) == default_cid),
+            linked_at=r.get("linked_at"),
         )
         for r in rows
     ]
@@ -217,13 +254,55 @@ async def list_telegram_channels(ctx, params: _NoParams) -> ActionResult:
         return ActionResult.success(
             sdl.EntityList[TelegramChannel](items=[]),
             summary=(
-                "No channels linked yet — add the bot as admin (with 'Post messages') to a "
-                "channel and it'll show up here automatically."
+                "No channels linked yet — click Add to Channel or Add to Group in the Telegram "
+                "sidebar (or add the bot as admin in Telegram) and it'll show up here automatically."
             ),
         )
+    summary = f"{len(channels)} channel(s) linked."
+    if default_row:
+        summary += f" Active default: \"{default_row.get('chat_title', default_cid)}\"."
     return ActionResult.success(
         sdl.EntityList[TelegramChannel](items=channels),
-        summary=f"{len(channels)} channel(s) linked.",
+        summary=summary,
+    )
+
+
+@chat.function(
+    "set_default_telegram_channel",
+    action_type="write",
+    description=(
+        "Select one of your linked Telegram channels or groups as the active default target. "
+        "Once selected (from the sidebar or chat), drafting, publishing, reading, and analysing "
+        "automatically use it when channel_id is not explicitly specified."
+    ),
+    effects=["telegram.select_channel"],
+    event="telegram-publisher-extension.channel_selected",
+    data_model=TelegramChannel,
+)
+async def set_default_telegram_channel(ctx, params: ChannelIdParams) -> ActionResult:
+    """Mark a linked channel/group as the active default target."""
+    updated = await storage.set_default_channel(ctx, params.channel_id)
+    if not updated:
+        return ActionResult.error(
+            "That channel isn't linked — check list_telegram_channels for the right channel_id.",
+            code=TG_CHANNEL_NOT_FOUND,
+        )
+    cid = str(updated["chat_id"])
+    title = updated.get("chat_title", cid)
+    chat_type = updated.get("chat_type", "")
+    return ActionResult.success(
+        TelegramChannel(
+            id=cid,
+            title=title,
+            kind="telegram_channel",
+            subtitle=chat_type,
+            chat_type=chat_type,
+            can_post=updated.get("can_post", False),
+            is_default=True,
+            linked_at=updated.get("linked_at"),
+        ),
+        summary=f"Active default channel set to \"{title}\".",
+        refresh_panels=["sidebar"],
     )
 
 
@@ -407,7 +486,16 @@ async def _handle_start(ctx, message: dict) -> None:
         })
         return
 
-    await storage.bind_telegram_user(ctx, imperal_id, telegram_user_id, tg.now_iso())
+    await storage.bind_telegram_user(
+        ctx,
+        imperal_id,
+        telegram_user_id,
+        tg.now_iso(),
+        telegram_username=telegram_user.get("username", ""),
+    )
+    await _emit_for_user(ctx, imperal_id, "telegram-publisher-extension.connect_telegram", {
+        "imperal_id": imperal_id, "telegram_user_id": telegram_user_id,
+    })
 
     # Drain anything parked before we knew who this Telegram user was. Adding the
     # bot to a channel BEFORE running /start is a perfectly natural order, and

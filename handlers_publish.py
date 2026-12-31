@@ -60,6 +60,29 @@ async def _resolve_photo(ctx, params: PostToChannelParams) -> tuple[str | None, 
     return None, False
 
 
+def _channel_resolve_error(reason: str) -> ActionResult:
+    if reason == "no_channels":
+        return ActionResult.error(
+            "No Telegram channels or groups are linked yet — click 'Add to Channel' or 'Add to Group' "
+            "in the Telegram sidebar to connect one.",
+            code=TG_CHANNEL_NOT_FOUND,
+            needs_human={
+                "kind": "means",
+                "what": "Add the Telegram bot to a channel or group from the Telegram sidebar.",
+            },
+        )
+    if reason == "ambiguous":
+        return ActionResult.error(
+            "Multiple Telegram channels/groups are linked and none is selected as default. "
+            "Click a channel in the Telegram sidebar to make it active, or pass channel_id explicitly.",
+            code=TG_CHANNEL_NOT_FOUND,
+        )
+    return ActionResult.error(
+        "That channel isn't linked — check list_telegram_channels for the right channel_id.",
+        code=TG_CHANNEL_NOT_FOUND,
+    )
+
+
 def _preview_ui(
     record: dict,
     params: PostToChannelParams,
@@ -69,7 +92,7 @@ def _preview_ui(
     """Render exactly what post_to_channel would send, so the draft looks the
     same in chat as the real Telegram post would: same canonical Telegram HTML,
     same photo (if any), plus the confirmation reminder itself."""
-    chat_title = record.get("chat_title", params.channel_id)
+    chat_title = record.get("chat_title", str(record.get("chat_id", params.channel_id)))
     children = [
         ui.Stack(direction="h", gap=2, children=[
             ui.Icon("Send"),
@@ -235,14 +258,12 @@ async def post_to_channel(ctx, params: PostToChannelParams) -> ActionResult:
     which channel — and never touches the Telegram API. Only a second call
     with confirm=true actually calls sendMessage/sendPhoto.
     """
-    record = await storage.get_channel_record(ctx, params.channel_id)
+    record, resolve_reason = await storage.resolve_channel_record(ctx, params.channel_id)
     if not record:
-        return ActionResult.error(
-            "That channel isn't linked — check list_telegram_channels for the right channel_id.",
-            code=TG_CHANNEL_NOT_FOUND,
-        )
+        return _channel_resolve_error(resolve_reason)
+    resolved_channel_id = str(record["chat_id"])
     if not record.get("can_post", False):
-        chat_title = record.get("chat_title", params.channel_id)
+        chat_title = record.get("chat_title", resolved_channel_id)
         return ActionResult.error(
             f"The bot is admin on \"{chat_title}\" but doesn't have "
             "'Post messages' permission — grant it from Telegram's channel admin settings and try again.",
@@ -273,10 +294,10 @@ async def post_to_channel(ctx, params: PostToChannelParams) -> ActionResult:
             code="TG_MESSAGE_TOO_LONG",
         )
 
-    chat_title = record.get("chat_title", params.channel_id)
+    chat_title = record.get("chat_title", resolved_channel_id)
     if not params.confirm:
         await ctx.log(
-            f"post_to_channel: preview only (awaiting confirm) \u2014 channel '{params.channel_id}'",
+            f"post_to_channel: preview only (awaiting confirm) \u2014 channel '{resolved_channel_id}'",
             level="info",
         )
         await _dm_draft_to_user(
@@ -288,8 +309,8 @@ async def post_to_channel(ctx, params: PostToChannelParams) -> ActionResult:
         )
         return ActionResult.success(
             PostResult(
-                id=params.channel_id, title="Draft", kind="telegram_post_draft",
-                channel_id=params.channel_id, needs_confirmation=True,
+                id=resolved_channel_id, title="Draft", kind="telegram_post_draft",
+                channel_id=resolved_channel_id, needs_confirmation=True,
             ),
             summary=(
                 f"Draft ready for \"{chat_title}\" \u2014 nothing sent yet. "
@@ -346,10 +367,10 @@ async def post_to_channel(ctx, params: PostToChannelParams) -> ActionResult:
             log.warning("post_to_channel: published but could not clear staged photo: %s", e)
 
     return ActionResult.success(
-        summary=f"Posted to \"{record.get('chat_title', params.channel_id)}\".",
+        summary=f"Posted to \"{record.get('chat_title', resolved_channel_id)}\".",
         data=PostResult(
             id=str(message_id), title="Post", kind="telegram_post",
-            channel_id=params.channel_id, message_id=message_id, link=link,
+            channel_id=resolved_channel_id, message_id=message_id, link=link,
         ),
         refresh_panels=["sidebar"] if from_staging else None,
     )

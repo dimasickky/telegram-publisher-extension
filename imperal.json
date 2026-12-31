@@ -2,7 +2,7 @@
   "manifest_schema_version": 3,
   "sdk_version": "6.22.0",
   "app_id": "telegram-publisher-extension",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "name": "Telegram Publisher",
   "description": "Publish posts to your Telegram channels and read new posts for context — connect via one shared bot.",
   "icon": "icon.svg",
@@ -15,7 +15,7 @@
   "tools": [
     {
       "name": "skeleton_refresh_channels_overview",
-      "description": "Linked Telegram channels — id, title, can_post, plus each channel's cached post-style digest (posts scanned, avg_chars, recurring words, full_scan) — a sample of recent post previews, and whether a photo is already attached for the next post.",
+      "description": "Linked Telegram channels — id, title, can_post, the active default channel selected in the sidebar (default_channel_id / default_channel_title), plus each channel's cached post-style digest (posts scanned, avg_chars, recurring words, full_scan) — a sample of recent post previews, and whether a photo is already attached for the next post.",
       "scopes": [],
       "parameters": {}
     },
@@ -130,7 +130,7 @@
     },
     {
       "name": "list_telegram_channels",
-      "description": "List the Telegram channels/groups you've linked — where the bot has been added as admin after you connected your Telegram account.",
+      "description": "List the Telegram channels/groups you've linked — where the bot has been added as admin after you connected your Telegram account. Includes which one is currently selected as the active default in the sidebar.",
       "action_type": "read",
       "chain_callable": true,
       "effects": [],
@@ -222,6 +222,11 @@
                 "title": "Can Post",
                 "type": "boolean"
               },
+              "is_default": {
+                "default": false,
+                "title": "Is Default",
+                "type": "boolean"
+              },
               "linked_at": {
                 "anyOf": [
                   {
@@ -290,6 +295,141 @@
         "x-sdl": "entity-list"
       },
       "event": "",
+      "background": false,
+      "long_running": false,
+      "scopes": [],
+      "owner_chat_tool": "telegram-publisher"
+    },
+    {
+      "name": "set_default_telegram_channel",
+      "description": "Select one of your linked Telegram channels or groups as the active default target. Once selected (from the sidebar or chat), drafting, publishing, reading, and analysing automatically use it when channel_id is not explicitly specified.",
+      "action_type": "write",
+      "chain_callable": true,
+      "effects": [
+        "telegram.select_channel"
+      ],
+      "id_projection": "",
+      "params_schema": {
+        "properties": {
+          "channel_id": {
+            "description": "Channel id from a previous list_telegram_channels call — never invent it",
+            "title": "Channel Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel_id"
+        ],
+        "title": "ChannelIdParams",
+        "type": "object"
+      },
+      "return_schema": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "kind": {
+            "default": "",
+            "title": "Kind",
+            "type": "string"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subtitle"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Description"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          },
+          "chat_type": {
+            "default": "",
+            "title": "Chat Type",
+            "type": "string"
+          },
+          "can_post": {
+            "default": false,
+            "title": "Can Post",
+            "type": "boolean"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "linked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked At"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "TelegramChannel",
+        "type": "object",
+        "x-sdl": "entity"
+      },
+      "event": "telegram-publisher-extension.channel_selected",
       "background": false,
       "long_running": false,
       "scopes": [],
@@ -398,6 +538,11 @@
             "title": "Can Post",
             "type": "boolean"
           },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "linked_at": {
             "anyOf": [
               {
@@ -437,7 +582,8 @@
       "params_schema": {
         "properties": {
           "channel_id": {
-            "description": "Channel id from a previous list_telegram_channels call — never invent it",
+            "default": "",
+            "description": "Channel/group id from list_telegram_channels — never invent it. Leave empty to automatically use the active default channel/group selected in the Telegram sidebar (or the sole linked channel).",
             "title": "Channel Id",
             "type": "string"
           },
@@ -484,7 +630,6 @@
           }
         },
         "required": [
-          "channel_id",
           "text"
         ],
         "title": "PostToChannelParams",
@@ -965,7 +1110,8 @@
       "params_schema": {
         "properties": {
           "channel_id": {
-            "description": "Channel id from a previous list_telegram_channels call — never invent it",
+            "default": "",
+            "description": "Channel id from list_telegram_channels — never invent it. Leave empty to use the active default channel selected in the Telegram sidebar.",
             "title": "Channel Id",
             "type": "string"
           },
@@ -978,9 +1124,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "channel_id"
-        ],
         "title": "GetRecentPostsParams",
         "type": "object"
       },
@@ -1149,7 +1292,8 @@
       "params_schema": {
         "properties": {
           "channel_id": {
-            "description": "Channel id from a previous list_telegram_channels call — never invent it",
+            "default": "",
+            "description": "Channel/group id from list_telegram_channels — never invent it. Leave empty to use the active default channel/group selected in the Telegram sidebar.",
             "title": "Channel Id",
             "type": "string"
           },
@@ -1174,7 +1318,6 @@
           }
         },
         "required": [
-          "channel_id",
           "brief"
         ],
         "title": "GenerateDraftParams",
@@ -1575,7 +1718,8 @@
       "params_schema": {
         "properties": {
           "channel_id": {
-            "description": "Channel id from a previous list_telegram_channels call — never invent it",
+            "default": "",
+            "description": "Channel id from list_telegram_channels — never invent it. Leave empty to use the active default channel selected in the Telegram sidebar.",
             "title": "Channel Id",
             "type": "string"
           },
@@ -1588,9 +1732,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "channel_id"
-        ],
         "title": "AnalyzePostsParams",
         "type": "object"
       },
@@ -1810,7 +1951,7 @@
       "title": "Telegram",
       "tree": {},
       "icon": "",
-      "refresh": "on_event:telegram-publisher-extension.connect_telegram,telegram-publisher-extension.channel_connected,telegram-publisher-extension.channel_disconnected,telegram-publisher-extension.photo_staged,telegram-publisher-extension.photo_cleared,telegram-publisher-extension.post_published",
+      "refresh": "on_event:telegram-publisher-extension.connect_telegram,telegram-publisher-extension.channel_connected,telegram-publisher-extension.channel_disconnected,telegram-publisher-extension.channel_selected,telegram-publisher-extension.photo_staged,telegram-publisher-extension.photo_cleared,telegram-publisher-extension.post_published",
       "center_overlay": false,
       "stale_while_revalidate": true,
       "cache_ttl": 60,

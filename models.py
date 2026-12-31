@@ -33,7 +33,14 @@ class LinkChannelParams(BaseModel):
 
 
 class PostToChannelParams(BaseModel):
-    channel_id: str = Field(description="Channel id from a previous list_telegram_channels call — never invent it")
+    channel_id: str = Field(
+        default="",
+        description=(
+            "Channel/group id from list_telegram_channels — never invent it. "
+            "Leave empty to automatically use the active default channel/group "
+            "selected in the Telegram sidebar (or the sole linked channel)."
+        ),
+    )
     text: str = Field(description=(
         "Post body. Standard Markdown (**bold**, *italic*, ~~strike~~, ||spoiler||, `code`, "
         "```pre```, [label](url), > blockquote, # headings, lists, tables) is supported out of "
@@ -77,7 +84,13 @@ class PostToChannelParams(BaseModel):
 
 
 class GetRecentPostsParams(BaseModel):
-    channel_id: str = Field(description="Channel id from a previous list_telegram_channels call — never invent it")
+    channel_id: str = Field(
+        default="",
+        description=(
+            "Channel id from list_telegram_channels — never invent it. "
+            "Leave empty to use the active default channel selected in the Telegram sidebar."
+        ),
+    )
     limit: int = Field(default=20, ge=1, le=100, description="Max recent posts to return, 1-100")
 
 
@@ -142,7 +155,13 @@ class BulkPostResult(sdl.Entity):
 
 
 class GenerateDraftParams(BaseModel):
-    channel_id: str = Field(description="Channel id from a previous list_telegram_channels call — never invent it")
+    channel_id: str = Field(
+        default="",
+        description=(
+            "Channel/group id from list_telegram_channels — never invent it. "
+            "Leave empty to use the active default channel/group selected in the Telegram sidebar."
+        ),
+    )
     brief: str = Field(description="What the post should say/announce — a topic, brief, or rough draft in plain language")
     has_photo: bool = Field(
         default=False,
@@ -159,6 +178,7 @@ class GenerateDraftParams(BaseModel):
 class TelegramChannel(sdl.Entity):
     chat_type: str = ""       # "channel" | "supergroup" | "group"
     can_post: bool = False
+    is_default: bool = False
     linked_at: str | None = None
 
 
@@ -193,7 +213,13 @@ class DisconnectResult(sdl.Entity):
 
 
 class AnalyzePostsParams(BaseModel):
-    channel_id: str = Field(description="Channel id from a previous list_telegram_channels call — never invent it")
+    channel_id: str = Field(
+        default="",
+        description=(
+            "Channel id from list_telegram_channels — never invent it. "
+            "Leave empty to use the active default channel selected in the Telegram sidebar."
+        ),
+    )
     max_posts: int = Field(
         default=200, ge=1, le=2000,
         description=(

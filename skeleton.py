@@ -63,7 +63,8 @@ def _one_line(text: str, cap: int) -> str:
     # aggressive value here speeds up every other extension's refresh too.
     ttl=60,
     description=(
-        "Linked Telegram channels — id, title, can_post, plus each channel's cached "
+        "Linked Telegram channels — id, title, can_post, the active default channel selected in "
+        "the sidebar (default_channel_id / default_channel_title), plus each channel's cached "
         "post-style digest (posts scanned, avg_chars, recurring words, full_scan) — a "
         "sample of recent post previews, and whether a photo is already attached for "
         "the next post."
@@ -139,12 +140,19 @@ async def channels_overview(ctx):
                     })
             channels.append(entry)
         staged = await storage.get_staged_photo(ctx)
+        default_row = await storage.get_default_channel_record(ctx)
         snapshot = {
             "channels_linked": len(channels),
             "channels": channels,
             "recent_posts": recent_posts[-_SKELETON_RECENT:],
             "photo_attached": bool(staged and staged.get("file_id")),
         }
+        if default_row:
+            snapshot["default_channel_id"] = str(default_row["chat_id"])
+            snapshot["default_channel_title"] = _one_line(
+                default_row.get("chat_title", str(default_row["chat_id"])),
+                _CHANNEL_NAME_CHARS,
+            )
         if snapshot["photo_attached"]:
             snapshot["photo_name"] = staged.get("name") or "photo"
             snapshot["photo_caption_limit"] = 1024

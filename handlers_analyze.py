@@ -289,8 +289,19 @@ async def analyze_channel_posts(ctx, params: AnalyzePostsParams) -> ActionResult
     through hundreds of posts cannot be promised inside the 180s a normal tool
     call gets — and a timeout mid-walk would waste every fetch already made.
     """
-    record = await storage.get_channel_record(ctx, params.channel_id)
+    record, resolve_reason = await storage.resolve_channel_record(ctx, params.channel_id)
     if not record:
+        if resolve_reason == "no_channels":
+            return ActionResult.error(
+                "No Telegram channels or groups are linked yet — add the bot from the Telegram sidebar first.",
+                retryable=False, code=TG_CHANNEL_NOT_FOUND,
+            )
+        if resolve_reason == "ambiguous":
+            return ActionResult.error(
+                "Multiple channels are linked and none is selected as default — click one in the Telegram sidebar "
+                "or pass channel_id explicitly.",
+                retryable=False, code=TG_CHANNEL_NOT_FOUND,
+            )
         return ActionResult.error(
             "That channel isn't linked — check list_telegram_channels for the right channel_id.",
             retryable=False, code=TG_CHANNEL_NOT_FOUND,

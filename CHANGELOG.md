@@ -2,6 +2,19 @@
 
 All notable changes to Telegram Publisher are documented here.
 
+## v0.12.0 — 2026-12-31 — GUI Channel/Group Picker, Active Default Channel & Zero-Typing Linking
+
+### Added
+- **Native Telegram Picker Buttons in Sidebar (`panels.py`, `handlers_connect.py`)** — added `create_add_bot_links()` and sidebar **Add to Channel** (`?startchannel&admin=post_messages+edit_messages+delete_messages`) / **Add to Group** (`?startgroup&admin=delete_messages+pin_messages`) buttons so users pick chats directly in Telegram without typing `@username` or `chat_id`.
+- **Inline Manual Link Form (`panels.py`)** — added collapsible **Link by @** (`Link Existing Chat`) form backed by `ui.Form(action="link_channel")` for already-added chats, eliminating manual chat commands.
+- **Active Default Channel Selection (`storage.py`, `handlers_connect.py`, `panels.py`, `skeleton.py`)** — added `set_default_telegram_channel` tool (`telegram-publisher-extension.channel_selected` event), `is_default` flag on `TelegramChannel`, click-to-select active channel in sidebar `ui.List`, auto-defaulting on first linked chat, and `default_channel_id` / `default_channel_title` in `channels_overview` skeleton.
+- **Test Coverage (`tests/test_panels_and_needs_human.py`)** — added unit tests covering Telegram picker deep-links, inline manual-link form, default-channel switching, skeleton snapshot fields, and `channel_id` auto-resolution.
+
+### Changed
+- **Optional `channel_id` Across Tools (`models.py`, `handlers_publish.py`, `handlers_generate.py`, `handlers_read.py`, `handlers_analyze.py`)** — made `channel_id` optional in `PostToChannelParams`, `GenerateDraftParams`, `GetRecentPostsParams`, and `AnalyzePostsParams`, resolving automatically to the active default (or sole linked) channel/group.
+- **Account Link Metadata (`handlers_connect.py`, `storage.py`)** — persisted `telegram_username` during `/start` bind and emitted `telegram-publisher-extension.connect_telegram` so the sidebar header refreshes immediately.
+- **Manifest (`app.py`, `imperal.json`)** — bumped version to `v0.12.0` and rebuilt `imperal.json`.
+
 ## v0.11.0 — 2026-12-31 — Canonical Markdown -> Telegram HTML & WYSIWYG Draft Parity
 
 ### Added

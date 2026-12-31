@@ -153,8 +153,19 @@ async def _fetch_recent_post_texts(ctx, record: dict, limit: int) -> tuple[list[
 )
 async def get_channel_recent_posts(ctx, params: GetRecentPostsParams) -> ActionResult:
     """Fetch and parse https://t.me/s/<username> for a channel's recent public posts."""
-    record = await storage.get_channel_record(ctx, params.channel_id)
+    record, resolve_reason = await storage.resolve_channel_record(ctx, params.channel_id)
     if not record:
+        if resolve_reason == "no_channels":
+            return ActionResult.error(
+                "No Telegram channels or groups are linked yet — add the bot from the Telegram sidebar first.",
+                retryable=False, code=TG_CHANNEL_NOT_FOUND,
+            )
+        if resolve_reason == "ambiguous":
+            return ActionResult.error(
+                "Multiple channels are linked and none is selected as default — click one in the Telegram sidebar "
+                "or pass channel_id explicitly.",
+                retryable=False, code=TG_CHANNEL_NOT_FOUND,
+            )
         return ActionResult.error("Channel not found — check list_telegram_channels first.",
                                   retryable=False, code=TG_CHANNEL_NOT_FOUND)
 

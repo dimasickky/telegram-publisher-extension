@@ -140,7 +140,13 @@ async def find_and_consume_link_code(webhook_ctx, code: str, ttl_seconds: int = 
     return owner
 
 
-async def bind_telegram_user(webhook_ctx, imperal_id: str, telegram_user_id: int, linked_at: str) -> None:
+async def bind_telegram_user(
+    webhook_ctx,
+    imperal_id: str,
+    telegram_user_id: int,
+    linked_at: str,
+    telegram_username: str = "",
+) -> None:
     """Called from the webhook once a link code resolves to a real imperal_id.
     Writes BOTH: the real user's own record (tg_user_link, so authenticated
     reads don't need the reverse index) AND the shared reverse index
@@ -149,6 +155,11 @@ async def bind_telegram_user(webhook_ctx, imperal_id: str, telegram_user_id: int
     user_store = _store_for(webhook_ctx, imperal_id)
     existing = await user_store.query(USER_LINK_COLLECTION, limit=1)
     record = {"telegram_user_id": telegram_user_id, "linked_at": linked_at}
+    clean_username = (telegram_username or "").lstrip("@")
+    if clean_username:
+        record["telegram_username"] = clean_username
+    elif existing.data and existing.data[0].data.get("telegram_username"):
+        record["telegram_username"] = existing.data[0].data["telegram_username"]
     if existing.data:
         await user_store.update(USER_LINK_COLLECTION, existing.data[0].id, record)
     else:
@@ -199,6 +210,74 @@ async def get_channel_record(ctx, chat_id):
     return doc.data if doc else None
 
 
+async def get_default_channel_record(ctx) -> dict | None:
+    """Return the channel marked as default, or the sole linked channel if only one exists."""
+    rows = await list_channel_records(ctx)
+    if not rows:
+        return None
+    for row in rows:
+        if row.get("is_default"):
+            return row
+    if len(rows) == 1:
+        return rows[0]
+    return None
+
+
+async def resolve_channel_record(ctx, channel_id: str | None = "") -> tuple[dict | None, str]:
+    """Resolve an explicit channel_id, or fall back to the active default channel.
+
+    Returns ``(record, reason)`` where ``reason`` is one of:
+    - ``""`` when resolved
+    - ``"not_found"`` when an explicit ``channel_id`` is not linked
+    - ``"no_channels"`` when ``channel_id`` was omitted and no channels are linked
+    - ``"ambiguous"`` when ``channel_id`` was omitted, multiple channels exist,
+      and none is selected as default
+    """
+    cid = (channel_id or "").strip()
+    if cid:
+        record = await get_channel_record(ctx, cid)
+        if not record:
+            return None, "not_found"
+        return record, ""
+
+    rows = await list_channel_records(ctx)
+    if not rows:
+        return None, "no_channels"
+    for row in rows:
+        if row.get("is_default"):
+            return row, ""
+    if len(rows) == 1:
+        return rows[0], ""
+    return None, "ambiguous"
+
+
+async def set_default_channel(ctx, chat_id) -> dict | None:
+    """Mark one linked channel as this user's active default (clearing the flag on others)."""
+    page = await ctx.store.query(CHANNELS_COLLECTION, limit=_OWN_PARTITION_LIMIT)
+    target = None
+    for doc in page.data:
+        if str(doc.data.get("chat_id")) == str(chat_id):
+            target = doc
+            break
+    if not target:
+        return None
+
+    updated_target = None
+    for doc in page.data:
+        is_target = doc.id == target.id
+        was_default = bool(doc.data.get("is_default", False))
+        if is_target != was_default:
+            updated = dict(doc.data)
+            updated["is_default"] = is_target
+            await ctx.store.update(CHANNELS_COLLECTION, doc.id, updated)
+            if is_target:
+                updated_target = updated
+        elif is_target:
+            updated_target = dict(doc.data)
+            updated_target["is_default"] = True
+    return updated_target
+
+
 async def save_channel_record_for_user(webhook_ctx, imperal_id: str, record: dict) -> None:
     """Called from the unauthenticated webhook (my_chat_member handler) once
     admin + can_post_messages have both been verified — writes into the real
@@ -210,10 +289,15 @@ async def save_channel_record_for_user(webhook_ctx, imperal_id: str, record: dic
         if str(doc.data.get("chat_id")) == str(record.get("chat_id")):
             existing = doc
             break
+    to_save = dict(record)
     if existing:
-        await store.update(CHANNELS_COLLECTION, existing.id, record)
+        if "is_default" not in to_save and "is_default" in existing.data:
+            to_save["is_default"] = existing.data["is_default"]
+        await store.update(CHANNELS_COLLECTION, existing.id, to_save)
     else:
-        await store.create(CHANNELS_COLLECTION, record)
+        if "is_default" not in to_save and not page.data:
+            to_save["is_default"] = True
+        await store.create(CHANNELS_COLLECTION, to_save)
 
 
 async def save_pending_channel(webhook_ctx, telegram_user_id: int, record: dict) -> None:
